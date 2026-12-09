@@ -5,6 +5,7 @@ Uses canvas for reliable header background.
 
 import io
 from datetime import datetime
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.units import mm
@@ -74,7 +75,16 @@ class HeaderBackground(Flowable):
             c.drawCentredString(self.width/2, self.height - 44*mm, self.contact)
 
 # ── RESUME GENERATOR ─────────────────────────────────────────────────────────
+def _plain_paragraph(text, style):
+    """Render form input literally while preserving the user's line breaks."""
+    return Paragraph("<br/>".join(escape(text).splitlines()), style)
+
+
 def generate_resume_pdf(data):
+    return _profile_pdf(data)
+
+
+def _profile_pdf(data, publications=""):
     buf = io.BytesIO()
     theme = THEMES.get(data.get("theme", "Classic Green"), THEMES["Classic Green"])
     PRIMARY = _hex(theme["primary"])
@@ -110,7 +120,7 @@ def generate_resume_pdf(data):
     summary = data.get("summary", "").strip()
     if summary:
         story.append(Paragraph("PROFESSIONAL SUMMARY", _style("Sec", "Helvetica-Bold", 10, PRIMARY, 12, sb=6, sa=2)))
-        story.append(Paragraph(summary, _style("Summary", size=9.5, color="#333333", leading=14, sa=8)))
+        story.append(_plain_paragraph(summary, _style("Summary", size=9.5, color="#333333", leading=14, sa=8)))
         story.append(Spacer(1, 3*mm))
 
     # ── Two Column Layout ──
@@ -187,6 +197,11 @@ def generate_resume_pdf(data):
             if line.strip():
                 right_items.append(("BODY", line.strip()))
 
+    if publications.strip():
+        right_items.append(("SPACER", 10))
+        right_items.append(("SEC", "PUBLICATIONS"))
+        right_items.extend(("BODY", line.strip()) for line in publications.splitlines() if line.strip())
+
     # ── Convert items to flowables ──
     def to_flowable(kind, val, col_w):
         if kind == "SPACER":
@@ -194,14 +209,14 @@ def generate_resume_pdf(data):
         elif kind == "SEC":
             return Paragraph(val.upper(), _style("Sec", "Helvetica-Bold", 8.5, PRIMARY, 11, sb=4, sa=2))
         elif kind == "BOLD":
-            return Paragraph(val, _style("Bold", "Helvetica-Bold", 10, "#0f0f0f", 13))
+            return _plain_paragraph(val, _style("Bold", "Helvetica-Bold", 10, "#0f0f0f", 13))
         elif kind == "MUTED":
-            return Paragraph(val, _style("Muted", size=8.5, color="#666666", leading=11))
+            return _plain_paragraph(val, _style("Muted", size=8.5, color="#666666", leading=11))
         elif kind == "BODY":
-            return Paragraph(f"• {val}", _style("Body", size=9.5, color="#333333", leading=13))
+            return _plain_paragraph(f"• {val}", _style("Body", size=9.5, color="#333333", leading=13))
         elif kind == "SKILL":
             skill_style = _style("Skill", size=8.5, color=DARK, leading=11, align=TA_CENTER)
-            pill = Table([[Paragraph(val, skill_style)]], colWidths=[col_w - 12])
+            pill = Table([[_plain_paragraph(val, skill_style)]], colWidths=[col_w - 12])
             pill.setStyle(TableStyle([
                 ("BACKGROUND", (0,0), (-1,-1), LIGHT),
                 ("TOPPADDING", (0,0), (-1,-1), 4),
@@ -221,7 +236,7 @@ def generate_resume_pdf(data):
 
     rows = [[l, r] for l, r in zip(left_flows, right_flows)]
 
-    body = Table(rows, colWidths=[left_w, right_w], hAlign="LEFT")
+    body = Table(rows, colWidths=[left_w, right_w], hAlign="LEFT", splitInRow=1)
     body.setStyle(TableStyle([
         ("VALIGN", (0,0), (-1,-1), "TOP"),
         ("TOPPADDING", (0,0), (-1,-1), 2),
@@ -238,7 +253,7 @@ def generate_resume_pdf(data):
 
 # ── CV GENERATOR ──────────────────────────────────────────────────────────
 def generate_cv_pdf(data):
-    return generate_resume_pdf(data)
+    return _profile_pdf(data, publications=data.get("publications", ""))
 
 # ── COVER LETTER GENERATOR ──────────────────────────────────────────────
 def generate_cover_letter_pdf(data):
@@ -255,11 +270,11 @@ def generate_cover_letter_pdf(data):
     phone = data.get("phone", "").strip()
     location = data.get("location", "").strip()
 
-    story.append(Paragraph(name, _style("Name", "Helvetica-Bold", 16, DARK, 20)))
+    story.append(_plain_paragraph(name, _style("Name", "Helvetica-Bold", 16, DARK, 20)))
     if email or phone:
-        story.append(Paragraph(" | ".join(filter(None, [email, phone])), _style("Contact", size=9, color="#666666", leading=12)))
+        story.append(_plain_paragraph(" | ".join(filter(None, [email, phone])), _style("Contact", size=9, color="#666666", leading=12)))
     if location:
-        story.append(Paragraph(location, _style("Contact", size=9, color="#666666", leading=12)))
+        story.append(_plain_paragraph(location, _style("Contact", size=9, color="#666666", leading=12)))
     story.append(Spacer(1, 8*mm))
 
     story.append(Paragraph(datetime.now().strftime("%B %d, %Y"), _style("Date", size=9.5, color="#333333", align=TA_RIGHT, sa=6)))
@@ -269,30 +284,30 @@ def generate_cover_letter_pdf(data):
     position = data.get("cover_position", "Position").strip()
     recruiter = data.get("cover_recruiter", "").strip()
     if recruiter:
-        story.append(Paragraph(recruiter, _style("Recipient", "Helvetica-Bold", 10, "#333333", leading=14)))
-    story.append(Paragraph(company, _style("Recipient", "Helvetica-Bold", 10, "#333333", leading=14)))
+        story.append(_plain_paragraph(recruiter, _style("Recipient", "Helvetica-Bold", 10, "#333333", leading=14)))
+    story.append(_plain_paragraph(company, _style("Recipient", "Helvetica-Bold", 10, "#333333", leading=14)))
     if position:
-        story.append(Paragraph(f"Re: Application for {position}", _style("Subject", size=10, color="#333333", leading=14, sa=6)))
+        story.append(_plain_paragraph(f"Re: Application for {position}", _style("Subject", size=10, color="#333333", leading=14, sa=6)))
     story.append(Spacer(1, 3*mm))
 
     salutation = f"Dear {recruiter if recruiter else 'Hiring Manager'}," if recruiter else "Dear Hiring Manager,"
-    story.append(Paragraph(salutation, _style("Body", size=10, color="#333333", leading=16, sa=4)))
+    story.append(_plain_paragraph(salutation, _style("Body", size=10, color="#333333", leading=16, sa=4)))
 
     opening = data.get("cover_custom", "").strip()
     if opening:
-        story.append(Paragraph(opening, _style("Body", size=10, color="#333333", leading=16, sa=6)))
+        story.append(_plain_paragraph(opening, _style("Body", size=10, color="#333333", leading=16, sa=6)))
     else:
         opening_text = f"I am writing to express my strong interest in the {position} position at {company}. " \
-                       f"With my experience in {', '.join(data.get('skills', ['my field']))}, " \
+                       f"With my experience in {', '.join(data.get('skills') or ['my field'])}, " \
                        f"I am confident I would be a valuable addition to your team."
-        story.append(Paragraph(opening_text, _style("Body", size=10, color="#333333", leading=16, sa=6)))
+        story.append(_plain_paragraph(opening_text, _style("Body", size=10, color="#333333", leading=16, sa=6)))
 
-    closing = "I would welcome the opportunity to discuss how my experience can contribute to your success. " \
-              "Thank you for your time and consideration."
-    story.append(Paragraph(closing, _style("Body", size=10, color="#333333", leading=16, sa=6)))
+        closing = "I would welcome the opportunity to discuss how my experience can contribute to your success. " \
+                  "Thank you for your time and consideration."
+        story.append(Paragraph(closing, _style("Body", size=10, color="#333333", leading=16, sa=6)))
     story.append(Spacer(1, 8*mm))
     story.append(Paragraph("Sincerely,", _style("Closing", size=10, color="#333333", leading=16, sa=4)))
-    story.append(Paragraph(name, _style("Name", "Helvetica-Bold", 11, DARK, 16)))
+    story.append(_plain_paragraph(name, _style("Name", "Helvetica-Bold", 11, DARK, 16)))
 
     doc.build(story)
     return buf.getvalue()
@@ -306,18 +321,18 @@ def generate_proposal_pdf(data):
     story = []
 
     title_text = data.get("proposal_title", "Project Proposal")
-    story.append(Paragraph(title_text, _style("Title", "Helvetica-Bold", 20, PRIMARY, 28, align=TA_CENTER)))
+    story.append(_plain_paragraph(title_text, _style("Title", "Helvetica-Bold", 20, PRIMARY, 28, align=TA_CENTER)))
     story.append(Spacer(1, 3*mm))
 
     client = data.get("proposal_client", "Client")
     name = data.get("name", "Your Name")
-    story.append(Paragraph(f"Prepared for: <b>{client}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
-    story.append(Paragraph(f"Prepared by: <b>{name}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
+    story.append(Paragraph(f"Prepared for: <b>{escape(client)}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
+    story.append(Paragraph(f"Prepared by: <b>{escape(name)}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
     story.append(Paragraph(f"Date: <b>{datetime.now().strftime('%B %d, %Y')}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
     if data.get("proposal_budget"):
-        story.append(Paragraph(f"Budget: <b>{data['proposal_budget']}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
+        story.append(Paragraph(f"Budget: <b>{escape(data['proposal_budget'])}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
     if data.get("proposal_timeline"):
-        story.append(Paragraph(f"Timeline: <b>{data['proposal_timeline']}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
+        story.append(Paragraph(f"Timeline: <b>{escape(data['proposal_timeline'])}</b>", _style("Meta", size=10, color="#333333", leading=16, align=TA_CENTER)))
 
     story.append(Spacer(1, 8*mm))
     story.append(Paragraph("─" * 50, _style("Separator", size=8, color="#cccccc", leading=10, align=TA_CENTER)))
@@ -325,20 +340,20 @@ def generate_proposal_pdf(data):
 
     if data.get("proposal_summary"):
         story.append(Paragraph("<b>Executive Summary</b>", _style("Section", "Helvetica-Bold", 12, PRIMARY, 16, sb=6)))
-        story.append(Paragraph(data["proposal_summary"], _style("Body", size=10, color="#333333", leading=16, sa=6)))
+        story.append(_plain_paragraph(data["proposal_summary"], _style("Body", size=10, color="#333333", leading=16, sa=6)))
         story.append(Spacer(1, 3*mm))
 
     if data.get("proposal_approach"):
         story.append(Paragraph("<b>Approach & Methodology</b>", _style("Section", "Helvetica-Bold", 12, PRIMARY, 16, sb=6)))
         for line in data["proposal_approach"].split('\n'):
             if line.strip():
-                story.append(Paragraph(f"• {line.strip()}", _style("Body", size=10, color="#333333", leading=16)))
+                story.append(_plain_paragraph(f"• {line.strip()}", _style("Body", size=10, color="#333333", leading=16)))
         story.append(Spacer(1, 3*mm))
 
     story.append(Paragraph("<b>About Us</b>", _style("Section", "Helvetica-Bold", 12, PRIMARY, 16, sb=6)))
-    skills_text = ", ".join(data.get("skills", ["professional services"]))
+    skills_text = ", ".join(data.get("skills") or ["professional services"])
     about_text = f"{name} brings extensive experience in the field, with expertise in {skills_text}."
-    story.append(Paragraph(about_text, _style("Body", size=10, color="#333333", leading=16, sa=6)))
+    story.append(_plain_paragraph(about_text, _style("Body", size=10, color="#333333", leading=16, sa=6)))
 
     doc.build(story)
     return buf.getvalue()
@@ -353,7 +368,7 @@ def generate_experience_letter_pdf(data):
     story = []
 
     company = data.get("exp_company", "Company Name")
-    story.append(Paragraph(company.upper(), _style("Company", "Helvetica-Bold", 18, PRIMARY, 24, align=TA_CENTER)))
+    story.append(_plain_paragraph(company.upper(), _style("Company", "Helvetica-Bold", 18, PRIMARY, 24, align=TA_CENTER)))
     story.append(Paragraph("─" * 50, _style("Separator", size=10, color="#cccccc", leading=12, align=TA_CENTER)))
     story.append(Spacer(1, 8*mm))
 
@@ -366,22 +381,22 @@ def generate_experience_letter_pdf(data):
     employee = data.get("exp_employee", "Employee Name")
     position = data.get("exp_position", "Position Held")
     period = data.get("exp_period", "Employment Period")
-    story.append(Paragraph(f"This is to certify that <b>{employee}</b> was employed with us as <b>{position}</b> "
-                           f"from <b>{period}</b>.",
+    story.append(Paragraph(f"This is to certify that <b>{escape(employee)}</b> was employed with us as <b>{escape(position)}</b> "
+                           f"from <b>{escape(period)}</b>.",
                            _style("Body", size=10.5, color="#333333", leading=18, sa=8)))
 
     if data.get("exp_remarks"):
         story.append(Paragraph("<b>Performance & Conduct:</b>", _style("Section", "Helvetica-Bold", 10.5, DARK, 16, sb=4)))
-        story.append(Paragraph(data["exp_remarks"], _style("Body", size=10, color="#333333", leading=17, sa=8)))
+        story.append(_plain_paragraph(data["exp_remarks"], _style("Body", size=10, color="#333333", leading=17, sa=8)))
 
-    story.append(Paragraph(f"We wish {employee} all the very best in future endeavors.",
+    story.append(_plain_paragraph(f"We wish {employee} all the very best in future endeavors.",
                            _style("Body", size=10, color="#333333", leading=17, sa=8)))
     story.append(Spacer(1, 12*mm))
 
     issuer = data.get("exp_issuer", "Issuer Name")
     issuer_title = data.get("exp_issuer_title", "Issuer Title")
-    story.append(Paragraph(f"<b>{issuer}</b>", _style("Issuer", "Helvetica-Bold", 11, DARK, 16)))
-    story.append(Paragraph(issuer_title, _style("IssuerTitle", size=10, color="#555555", leading=14)))
+    story.append(Paragraph(f"<b>{escape(issuer)}</b>", _style("Issuer", "Helvetica-Bold", 11, DARK, 16)))
+    story.append(_plain_paragraph(issuer_title, _style("IssuerTitle", size=10, color="#555555", leading=14)))
 
     doc.build(story)
     return buf.getvalue()
