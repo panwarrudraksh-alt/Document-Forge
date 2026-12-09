@@ -10,7 +10,7 @@ from pdf_generator import (
     generate_experience_letter_pdf
 )
 from job_scraper import get_jobs
-from ai_utils import ai_suggest_improvements, ai_autofill_skills, ai_generate_summary, ai_generate_cover_letter
+from ai_utils import ai_improve_text, ai_autofill_skills, ai_generate_summary, ai_generate_cover_letter
 from chat_utils import chat_with_ai
 
 # ---- Page Config ----
@@ -369,11 +369,6 @@ div[data-baseweb="popover"] :is(li, [role="option"]):is(:hover, [aria-selected="
 .stApp [data-testid="stChatMessage"] { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .stApp [data-testid="stChatInput"] { border-radius: 6px; }
 
-.stApp .chat-float { position: fixed; bottom: 90px; right: 20px; width: 380px; max-width: 90vw; max-height: 70vh; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; z-index: 999; display: none; flex-direction: column; overflow: hidden; }
-.stApp .chat-float.open { display: flex; }
-.stApp .chat-float .chat-header { padding: 0.8rem 1.2rem; background: var(--ink); color: var(--ground); font-weight: 700; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
-.stApp .chat-float .chat-header button { background: none; border: none; color: var(--ground); font-size: 1.2rem; cursor: pointer; }
-.stApp .chat-float .chat-body { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
 
 /* ================= iOS liquid glass layer ================= */
 .stApp .slip,
@@ -595,21 +590,6 @@ div[data-baseweb="popover"], div[data-baseweb="popover"] > div {
     border-color: color-mix(in srgb, var(--cyan) 55%, var(--glass-border)) !important;
 }
 
-.stApp .chat-float {
-    background:
-        linear-gradient(135deg, var(--glass-sheen) 0%, transparent 30%),
-        var(--glass-bg) !important;
-    -webkit-backdrop-filter: blur(32px) saturate(200%);
-    backdrop-filter: blur(32px) saturate(200%);
-    border: 1px solid var(--glass-border) !important;
-    border-radius: 24px !important;
-    box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-edge) !important;
-}
-.stApp .chat-float .chat-header {
-    background: color-mix(in srgb, var(--ink) 70%, transparent) !important;
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-}
 
 /* ================= Transitions & Micro-interactions ================= */
 @keyframes feed { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
@@ -696,7 +676,6 @@ div[data-baseweb="popover"], div[data-baseweb="popover"] > div {
     .stApp .slip { margin: 1.25rem 0.5rem 0.5rem; }
     .stApp .page-head h1 { font-size: 1.75rem; }
     .stApp .footer { flex-direction: column; }
-    .stApp .chat-float { width: 90vw; right: 5vw; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -733,17 +712,25 @@ if "skills" not in st.session_state:
     st.session_state.skills = []
 if "jobs" not in st.session_state:
     st.session_state.jobs = []
-if "user_data" not in st.session_state:
-    st.session_state.user_data = {}
+# Streamlit removes widget state when its widget is hidden by navigation.
+# Keep document drafts available to the other generators for this session.
+for key in list(st.session_state):
+    if key.startswith(("f_", "cover_", "resume_", "cv_", "prop_", "exp_")):
+        st.session_state[key] = st.session_state[key]
 if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = []
-if "chat_input" not in st.session_state:
-    st.session_state.chat_input = ""
 if "page" not in st.session_state:
     st.session_state.page = "Home"
 if "pending_improve_exp" not in st.session_state:
     st.session_state.pending_improve_exp = None
 if "pending_improve_summary" not in st.session_state:
+    st.session_state.pending_improve_summary = None
+
+if st.session_state.pending_improve_exp is not None:
+    st.session_state.f_exp_desc = st.session_state.pending_improve_exp
+    st.session_state.pending_improve_exp = None
+if st.session_state.pending_improve_summary is not None:
+    st.session_state.f_summary = st.session_state.pending_improve_summary
     st.session_state.pending_improve_summary = None
 
 # ---- Page navigation helper ----
@@ -752,14 +739,13 @@ def go_to_page(page_name):
     st.rerun()
 
 # ---- Safe AI response helper ----
-def safe_ai_response(response, fallback=None):
-    if response is None:
-        return fallback
-    if not isinstance(response, str):
-        return fallback
-    error_indicators = ["error", "failed", "⚠️", "unavailable", "timeout", "rate limit"]
-    if any(indicator in response.lower() for indicator in error_indicators):
-        return fallback
+def safe_ai_response(response):
+    if not isinstance(response, str) or not response.strip():
+        st.warning("The AI returned an empty response. Please try again.")
+        return None
+    if response.startswith("⚠"):
+        st.warning(response)
+        return None
     return response
 
 # ---- Sidebar Navigation ----
@@ -810,7 +796,7 @@ with st.sidebar:
 
     st.markdown("---")
     _is_dark = st.session_state.ui_theme == "dark"
-    if st.button("Switch to light mode" if _is_dark else "Switch to dark mode", key="ui_theme_toggle", use_container_width=True):
+    if st.button("Switch to light mode" if _is_dark else "Switch to dark mode", key="ui_theme_toggle", width="stretch"):
         st.session_state.ui_theme = "light" if _is_dark else "dark"
         st.rerun()
 
@@ -849,7 +835,7 @@ def render_common_info():
         col1, col2 = st.columns(2)
         with col1:
             st.text_input("Full Name *", key="f_name", placeholder="John Doe")
-            st.text_input("Email *", key="f_email", placeholder="john@example.com")
+            st.text_input("Email", key="f_email", placeholder="john@example.com")
             st.text_input("Phone", key="f_phone", placeholder="+1 234 567 890")
         with col2:
             st.text_input("Professional Title", key="f_title", placeholder="Software Engineer")
@@ -867,13 +853,11 @@ def render_common_info():
             with col_ai2:
                 if st.button("Improve", key="improve_exp_common"):
                     try:
-                        improved = ai_suggest_improvements("job description", st.session_state.f_exp_desc)
+                        improved = ai_improve_text(st.session_state.f_exp_desc, "job description")
                         valid = safe_ai_response(improved)
                         if valid is not None:
                             st.session_state.pending_improve_exp = valid
                             st.rerun()
-                        else:
-                            st.warning("AI suggestion failed.")
                     except Exception as e:
                         st.error(f"Error: {str(e)}")
 
@@ -890,13 +874,11 @@ def render_common_info():
         with col_ai2:
             if st.button("Improve", key="improve_summary_common"):
                 try:
-                    improved = ai_suggest_improvements("professional summary", st.session_state.f_summary)
+                    improved = ai_improve_text(st.session_state.f_summary, "professional summary")
                     valid = safe_ai_response(improved)
                     if valid is not None:
                         st.session_state.pending_improve_summary = valid
                         st.rerun()
-                    else:
-                        st.warning("AI suggestion failed.")
                 except Exception as e:
                     st.error(f"Error: {str(e)}")
 
@@ -906,10 +888,11 @@ def render_common_info():
         with col1:
             new_skill = st.text_input("Add a skill", key="skill_input_common", placeholder="Python, React, SQL...")
         with col2:
-            if st.button("Add", use_container_width=True) and new_skill.strip():
-                s = new_skill.strip().lower()
-                if s not in st.session_state.skills:
-                    st.session_state.skills.append(s)
+            if st.button("Add", width="stretch") and new_skill.strip():
+                for entry in new_skill.split(","):
+                    skill = entry.strip().lower()
+                    if skill and skill not in st.session_state.skills:
+                        st.session_state.skills.append(skill)
                 st.rerun()
 
         if st.session_state.skills:
@@ -923,7 +906,7 @@ def render_common_info():
         else:
             st.info("No skills added yet.")
 
-        if st.button("Save Information", type="primary", use_container_width=True):
+        if st.button("Save Information", type="primary", width="stretch"):
             st.success("Information saved!")
 
 # ---- PAGES ----
@@ -946,7 +929,7 @@ if page == "Home":
 </div>
 """, unsafe_allow_html=True)
 
-        if st.button("Get Started Free", key="home_get_started", use_container_width=False, type="primary"):
+        if st.button("Get Started Free", key="home_get_started", width="content", type="primary"):
             go_to_page("Builder")
 
         st.markdown("""
@@ -1005,7 +988,7 @@ if page == "Home":
         if st.button(
             f"**{title}**\n\n{desc}",
             key=f"home_feature_{page_key}",
-            use_container_width=True,
+            width="stretch",
             type="secondary",
         ):
             go_to_page(page_key)
@@ -1017,7 +1000,7 @@ if page == "Home":
 </div>
 """, unsafe_allow_html=True)
 
-    if st.button("Start Building", key="cta_start_building", use_container_width=False, type="primary"):
+    if st.button("Start Building", key="cta_start_building", width="content", type="primary"):
         go_to_page("Builder")
 
     st.markdown("""
@@ -1040,7 +1023,7 @@ if page == "Home":
         found = False
         for path in possible_paths:
             if os.path.exists(path):
-                st.image(path, caption="Scan to support", use_container_width=True)
+                st.image(path, caption="Scan to support", width="stretch")
                 found = True
                 break
         if not found:
@@ -1064,20 +1047,13 @@ elif page == "Builder":
 </div>
 """, unsafe_allow_html=True)
 
-    if st.session_state.pending_improve_exp is not None:
-        st.session_state.f_exp_desc = st.session_state.pending_improve_exp
-        st.session_state.pending_improve_exp = None
-    if st.session_state.pending_improve_summary is not None:
-        st.session_state.f_summary = st.session_state.pending_improve_summary
-        st.session_state.pending_improve_summary = None
-
     tabs = st.tabs(["Personal", "Experience", "Education", "Skills", "Extra"])
 
     with tabs[0]:
         col1, col2 = st.columns(2)
         with col1:
             st.text_input("Full Name *", key="f_name", placeholder="John Doe")
-            st.text_input("Email *", key="f_email", placeholder="john@example.com")
+            st.text_input("Email", key="f_email", placeholder="john@example.com")
             st.text_input("Phone", key="f_phone", placeholder="+1 234 567 890")
         with col2:
             st.text_input("Professional Title", key="f_title", placeholder="Software Engineer")
@@ -1096,13 +1072,11 @@ elif page == "Builder":
         with col_ai2:
             if st.button("Improve", key="improve_exp"):
                 try:
-                    improved = ai_suggest_improvements("job description", st.session_state.f_exp_desc)
+                    improved = ai_improve_text(st.session_state.f_exp_desc, "job description")
                     valid = safe_ai_response(improved)
                     if valid is not None:
                         st.session_state.pending_improve_exp = valid
                         st.rerun()
-                    else:
-                        st.warning("AI suggestion returned an error.")
                 except Exception as e:
                     st.error(f"Error: {str(e)}")
 
@@ -1120,10 +1094,11 @@ elif page == "Builder":
         with col1:
             new_skill = st.text_input("Add a skill", key="skill_input", placeholder="Python, React, SQL...")
         with col2:
-            if st.button("Add", use_container_width=True) and new_skill.strip():
-                s = new_skill.strip().lower()
-                if s not in st.session_state.skills:
-                    st.session_state.skills.append(s)
+            if st.button("Add", width="stretch") and new_skill.strip():
+                for entry in new_skill.split(","):
+                    skill = entry.strip().lower()
+                    if skill and skill not in st.session_state.skills:
+                        st.session_state.skills.append(skill)
                 st.rerun()
 
         job_title_for_skills = st.text_input("Job Title for Skill Suggestions", placeholder="e.g., Data Scientist")
@@ -1137,8 +1112,6 @@ elif page == "Builder":
                         if sk not in st.session_state.skills:
                             st.session_state.skills.append(sk)
                     st.rerun()
-                else:
-                    st.warning("Could not get skill suggestions.")
             except Exception as e:
                 st.error(f"Error: {str(e)}")
 
@@ -1161,17 +1134,15 @@ elif page == "Builder":
         with col_ai2:
             if st.button("Improve", key="improve_summary"):
                 try:
-                    improved = ai_suggest_improvements("professional summary", st.session_state.f_summary)
+                    improved = ai_improve_text(st.session_state.f_summary, "professional summary")
                     valid = safe_ai_response(improved)
                     if valid is not None:
                         st.session_state.pending_improve_summary = valid
                         st.rerun()
-                    else:
-                        st.warning("AI suggestion returned an error.")
                 except Exception as e:
                     st.error(f"Error: {str(e)}")
 
-    if st.button("Save Information", type="primary", use_container_width=True):
+    if st.button("Save Information", type="primary", width="stretch"):
         st.success("All information saved!")
 
 # ---- RESUME ----
@@ -1189,26 +1160,27 @@ elif page == "Resume":
     col1, col2 = st.columns([2, 1])
     with col1:
         theme = st.selectbox("PDF theme", ["Classic Green", "Corporate Blue", "Creative Purple"], key="resume_theme")
-        summary = st.text_area("Professional Summary", key="resume_summary", placeholder="Write a brief summary...", height=100)
+        summary = st.text_area("Resume summary override (optional)", key="resume_summary", help="Leave blank to use the professional summary from Your Information.", height=100)
     with col2:
         st.markdown(_included("Preview Sections", ["Personal Info", "Summary", "Skills", "Experience", "Education", "Projects"]), unsafe_allow_html=True)
 
-    if st.button("Generate Resume PDF", type="primary", use_container_width=True):
+    if st.button("Generate Resume PDF", type="primary", width="stretch"):
         name = st.session_state.get("f_name", "").strip()
         if not name:
             st.error("Please fill in your Full Name in the 'Your Information' section above.")
         else:
             data = get_user_data()
-            data["summary"] = st.session_state.get("resume_summary", "")
+            data["summary"] = summary.strip() or data["summary"]
             data["theme"] = st.session_state.get("resume_theme", "Classic Green")
             pdf = generate_resume_pdf(data)
             if pdf:
                 st.download_button(
                     label="Download PDF",
+                    on_click="ignore",
                     data=pdf,
                     file_name=f"{data['name'].replace(' ', '_')}_Resume.pdf",
                     mime="application/pdf",
-                    use_container_width=True
+                    width="stretch"
                 )
             else:
                 st.error("Failed to generate PDF. Check logs.")
@@ -1232,7 +1204,7 @@ elif page == "CV":
     with col2:
         st.markdown(_included("CV Sections", ["Personal Info", "Summary", "Skills", "Experience", "Education", "Publications", "Projects"]), unsafe_allow_html=True)
 
-    if st.button("Generate CV PDF", type="primary", use_container_width=True):
+    if st.button("Generate CV PDF", type="primary", width="stretch"):
         name = st.session_state.get("f_name", "").strip()
         if not name:
             st.error("Please fill in your Full Name above.")
@@ -1244,10 +1216,11 @@ elif page == "CV":
             if pdf:
                 st.download_button(
                     label="Download PDF",
+                    on_click="ignore",
                     data=pdf,
                     file_name=f"{data['name'].replace(' ', '_')}_CV.pdf",
                     mime="application/pdf",
-                    use_container_width=True
+                    width="stretch"
                 )
             else:
                 st.error("Failed to generate PDF.")
@@ -1272,15 +1245,17 @@ elif page == "CoverLetter":
             cover_position = st.text_input("Position *", key="cover_position", placeholder="Software Engineer")
         with col_b:
             cover_recruiter = st.text_input("Recruiter Name", key="cover_recruiter", placeholder="Sarah Johnson")
-        cover_custom = st.text_area("Additional Message (optional)", key="cover_custom", placeholder="Why you're interested, specific achievements...", height=100)
+        cover_custom = st.text_area("Letter body (optional)", key="cover_custom", placeholder="Write your letter here, or leave blank to use the template.", height=100)
         cover_theme = st.selectbox("PDF theme", ["Classic Green", "Corporate Blue", "Creative Purple"], key="cover_theme")
     with col2:
         st.markdown(_included("Letter Structure", ["Sender Info", "Date", "Recipient", "Salutation", "Body", "Closing", "Signature"]), unsafe_allow_html=True)
 
-    if st.button("Generate Cover Letter PDF", type="primary", use_container_width=True):
+    if st.button("Generate Cover Letter PDF", type="primary", width="stretch"):
         name = st.session_state.get("f_name", "").strip()
         if not name:
             st.error("Please fill in your Full Name above.")
+        elif not (cover_company.strip() and cover_position.strip()):
+            st.error("Enter the company name and position before generating the letter.")
         else:
             data = get_user_data()
             data["cover_company"] = st.session_state.get("cover_company", "")
@@ -1292,10 +1267,11 @@ elif page == "CoverLetter":
             if pdf:
                 st.download_button(
                     label="Download PDF",
+                    on_click="ignore",
                     data=pdf,
                     file_name=f"{data['name'].replace(' ', '_')}_Cover_Letter.pdf",
                     mime="application/pdf",
-                    use_container_width=True
+                    width="stretch"
                 )
             else:
                 st.error("Failed to generate PDF.")
@@ -1327,10 +1303,12 @@ elif page == "Proposal":
     with col2:
         st.markdown(_included("Proposal Sections", ["Title", "Client Info", "Executive Summary", "Approach", "About Us", "Contact"]), unsafe_allow_html=True)
 
-    if st.button("Generate Proposal PDF", type="primary", use_container_width=True):
+    if st.button("Generate Proposal PDF", type="primary", width="stretch"):
         name = st.session_state.get("f_name", "").strip()
         if not name:
             st.error("Please fill in your Full Name above.")
+        elif not all(value.strip() for value in (proposal_title, proposal_client, proposal_summary, proposal_approach)):
+            st.error("Enter the title, client, executive summary, and approach before generating the proposal.")
         else:
             data = get_user_data()
             data["proposal_title"] = st.session_state.get("prop_title", "")
@@ -1344,10 +1322,11 @@ elif page == "Proposal":
             if pdf:
                 st.download_button(
                     label="Download PDF",
+                    on_click="ignore",
                     data=pdf,
                     file_name=f"{data['name'].replace(' ', '_')}_Proposal.pdf",
                     mime="application/pdf",
-                    use_container_width=True
+                    width="stretch"
                 )
             else:
                 st.error("Failed to generate PDF.")
@@ -1380,7 +1359,7 @@ elif page == "Experience":
     with col2:
         st.markdown(_included("Letter Sections", ["Company Header", "Date", "Subject", "Employee Details", "Performance Remarks", "Issuer Info"]), unsafe_allow_html=True)
 
-    if st.button("Generate Experience Letter PDF", type="primary", use_container_width=True):
+    if st.button("Generate Experience Letter PDF", type="primary", width="stretch"):
         data = {
             "exp_company": st.session_state.get("exp_company", ""),
             "exp_employee": st.session_state.get("exp_employee", ""),
@@ -1391,17 +1370,21 @@ elif page == "Experience":
             "exp_issuer_title": st.session_state.get("exp_issuer_title", ""),
             "theme": st.session_state.get("exp_theme", "Classic Green"),
         }
-        pdf = generate_experience_letter_pdf(data)
-        if pdf:
-            st.download_button(
-                label="Download PDF",
-                data=pdf,
-                file_name=f"{data['exp_employee'].replace(' ', '_')}_Experience_Letter.pdf",
-                mime="application/pdf",
-                use_container_width=True
-            )
+        if not all(value.strip() for key, value in data.items() if key != "theme"):
+            st.error("Complete all starred experience letter fields before generating the PDF.")
         else:
-            st.error("Failed to generate PDF.")
+            pdf = generate_experience_letter_pdf(data)
+            if pdf:
+                st.download_button(
+                    label="Download PDF",
+                    on_click="ignore",
+                    data=pdf,
+                    file_name=f"{data['exp_employee'].replace(' ', '_')}_Experience_Letter.pdf",
+                    mime="application/pdf",
+                    width="stretch"
+                )
+            else:
+                st.error("Failed to generate PDF.")
 
 # ---- JOB SCRAPER ----
 elif page == "JobScraper":
@@ -1417,11 +1400,12 @@ elif page == "JobScraper":
     with col1:
         role = st.text_input("Job Role", value="Python Developer")
         source = st.selectbox("Source", ["RemoteOK (live)", "Simulated"])
-        if st.button("Scrape Jobs", type="primary", use_container_width=True):
+        if st.button("Scrape Jobs", type="primary", width="stretch"):
             with st.spinner("Fetching jobs..."):
                 jobs = get_jobs(role, source, st.session_state.skills)
                 st.session_state.jobs = jobs
-            st.success(f"Found {len(jobs)} jobs!")
+            if jobs:
+                st.success(f"Found {len(jobs)} jobs!")
     with col2:
         st.metric("Total Jobs", len(st.session_state.jobs))
         if st.session_state.jobs:
@@ -1431,6 +1415,8 @@ elif page == "JobScraper":
     st.markdown("---")
     if st.session_state.jobs:
         st.subheader("Job Listings")
+        if st.session_state.jobs[0].get("source") == "Simulated":
+            st.caption("Showing sample jobs from the simulated dataset.")
         for job in st.session_state.jobs[:10]:
             with st.container():
                 col_a, col_b = st.columns([3, 1])
@@ -1460,13 +1446,11 @@ elif page == "AIAssistant":
         text_to_improve = st.text_area("Paste text to improve", height=150)
         if st.button("Improve Text"):
             if text_to_improve:
-                improved = ai_suggest_improvements("text", text_to_improve)
+                improved = ai_improve_text(text_to_improve)
                 valid = safe_ai_response(improved)
                 if valid is not None:
                     st.markdown("### Improved Version")
                     st.write(valid)
-                else:
-                    st.warning("AI suggestion returned an error. Please try again.")
             else:
                 st.warning("Please enter some text.")
 
@@ -1479,13 +1463,13 @@ elif page == "AIAssistant":
             summary = ai_generate_summary(name, title, skills, experience)
             valid = safe_ai_response(summary)
             if valid is not None:
-                st.markdown("### Generated Summary")
-                st.write(valid)
-                if st.button("Use This Summary"):
-                    st.session_state.f_summary = valid
-                    st.rerun()
-            else:
-                st.warning("Could not generate summary. Please try again.")
+                st.session_state.ai_summary = valid
+        if st.session_state.get("ai_summary"):
+            st.markdown("### Generated Summary")
+            st.write(st.session_state.ai_summary)
+            if st.button("Use This Summary"):
+                st.session_state.f_summary = st.session_state.ai_summary
+                st.success("Professional summary saved to your profile.")
 
     with tab_ai[2]:
         job_title = st.text_input("Job Title", placeholder="e.g., Data Scientist")
@@ -1494,20 +1478,18 @@ elif page == "AIAssistant":
                 skills = ai_autofill_skills(job_title)
                 valid = safe_ai_response(skills)
                 if valid is not None:
-                    st.markdown("### Suggested Skills")
-                    for sk in valid.split(','):
-                        if sk.strip():
-                            st.write(f"• {sk.strip()}")
-                    if st.button("Add All to My Skills"):
-                        for sk in valid.split(','):
-                            s = sk.strip().lower()
-                            if s and s not in st.session_state.skills:
-                                st.session_state.skills.append(s)
-                        st.rerun()
-                else:
-                    st.warning("Could not get skill suggestions. Please try again.")
+                    st.session_state.ai_skills = [s.strip() for s in valid.split(",") if s.strip()]
             else:
                 st.warning("Enter a job title.")
+        if st.session_state.get("ai_skills"):
+            st.markdown("### Suggested Skills")
+            for skill in st.session_state.ai_skills:
+                st.write(f"• {skill}")
+            if st.button("Add All to My Skills"):
+                for skill in st.session_state.ai_skills:
+                    if skill.lower() not in st.session_state.skills:
+                        st.session_state.skills.append(skill.lower())
+                st.success("Suggestions added to your skills.")
 
     with tab_ai[3]:
         col1, col2 = st.columns(2)
@@ -1524,15 +1506,20 @@ elif page == "AIAssistant":
                 letter = ai_generate_cover_letter(name, position, company, skills, experience)
                 valid = safe_ai_response(letter)
                 if valid is not None:
-                    st.markdown("### Generated Cover Letter")
-                    st.write(valid)
-                    if st.button("Use This Cover Letter"):
-                        st.session_state.cover_letter_ai = valid
-                        st.info("Cover letter saved. Go to Cover Letter page to use it.")
-                else:
-                    st.warning("Could not generate cover letter. Please try again.")
+                    st.session_state.ai_letter = {
+                        "cover_company": company,
+                        "cover_position": position,
+                        "cover_recruiter": recruiter,
+                        "cover_custom": valid,
+                    }
             else:
                 st.warning("Please fill in company and position.")
+        if st.session_state.get("ai_letter"):
+            st.markdown("### Generated Cover Letter")
+            st.write(st.session_state.ai_letter["cover_custom"])
+            if st.button("Use This Cover Letter"):
+                st.session_state.update(st.session_state.ai_letter)
+                go_to_page("CoverLetter")
 
 # ---- FOOTER ----
 st.markdown("""
@@ -1546,37 +1533,17 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# ---- FLOATING CHAT ----
-if "show_chat" not in st.session_state:
-    st.session_state.show_chat = False
+# ---- Career chat ----
+with st.expander("Chat with the DocForge assistant"):
+    for msg in st.session_state.chat_messages:
+        with st.chat_message(msg["role"]):
+            st.write(msg["content"])
 
-chat_placeholder = st.empty()
-
-if st.session_state.show_chat:
-    with chat_placeholder.container():
-        st.markdown("""
-        <div id="chat-float" class="chat-float open">
-            <div class="chat-header">
-                <span>🤖 DocForge Assistant</span>
-                <button onclick="document.getElementById('chat-float').classList.remove('open'); toggleChat();">✕</button>
-            </div>
-            <div class="chat-body">
-        """, unsafe_allow_html=True)
-
-        for msg in st.session_state.chat_messages:
-            with st.chat_message(msg["role"]):
-                st.write(msg["content"])
-
-        prompt = st.chat_input("Ask me anything about resumes, careers, or documents...", key="chat_input")
-        if prompt:
-            st.session_state.chat_messages.append({"role": "user", "content": prompt})
-            response = chat_with_ai(prompt, st.session_state.chat_messages[:-1])
-            st.session_state.chat_messages.append({"role": "assistant", "content": response})
-            st.rerun()
-
-        st.markdown("""
-            </div>
-        </div>
-        """, unsafe_allow_html=True)
-else:
-    pass
+    prompt = st.chat_input("Ask about resumes, careers, or documents...", key="chat_input")
+    if prompt:
+        response = chat_with_ai(prompt, st.session_state.chat_messages)
+        st.session_state.chat_messages.extend([
+            {"role": "user", "content": prompt},
+            {"role": "assistant", "content": response},
+        ])
+        st.rerun()

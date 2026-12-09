@@ -1,5 +1,3 @@
-streamlit
-reportlab
-beautifulsoup4
+streamlit>=1.49
+reportlab>=4
 requests
-mistralai

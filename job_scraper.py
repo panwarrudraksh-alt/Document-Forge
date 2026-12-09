@@ -1,11 +1,4 @@
-import random
-
-try:
-    import requests
-    from bs4 import BeautifulSoup
-    SCRAPING_AVAILABLE = True
-except ImportError:
-    SCRAPING_AVAILABLE = False
+import requests
 
 SIMULATED_JOBS = [
     {"title": "Python Backend Engineer", "company": "Razorpay", "emoji": "💳",
@@ -31,45 +24,53 @@ def scrape_remoteok(role):
         url = "https://remoteok.com/api"
         headers = {"User-Agent": "Mozilla/5.0 (compatible; ResumeForge/1.0)"}
         resp = requests.get(url, headers=headers, timeout=8)
+        resp.raise_for_status()
         data = resp.json()
+        if not isinstance(data, list):
+            return None
         jobs = []
-        role_lower = role.lower()
-        for item in data[1:8]:
-            title = item.get("position", "")
-            if not title or role_lower not in title.lower():
+        role_lower = role.strip().casefold()
+        for item in data:
+            if not isinstance(item, dict):
                 continue
-            tags = [t.lower() for t in item.get("tags", [])]
+            title = item.get("position")
+            if not isinstance(title, str) or not title or role_lower not in title.casefold():
+                continue
+            tags = [t for t in (item.get("tags") or []) if isinstance(t, str)]
             jobs.append({
                 "title": title,
                 "company": item.get("company", "Unknown"),
                 "emoji": "💼",
-                "skills": tags[:5] if tags else ["remote"],
+                "skills": tags,
                 "loc": "Remote",
-                "type": "Full-time",
+                "type": item.get("employment_type") or "Type unspecified",
             })
-        return jobs if jobs else None
-    except Exception:
+            if len(jobs) >= 7:
+                break
+        return jobs or None
+    except (requests.RequestException, ValueError):
         return None
 
 def match_skills(user_skills, job_skills):
-    if not user_skills or not job_skills:
-        return random.randint(25, 55)
-    matched = sum(1 for s in user_skills if s in job_skills)
-    return round((matched / len(job_skills)) * 100) if job_skills else 0
+    required = {skill.strip().casefold() for skill in job_skills or [] if skill.strip()}
+    offered = {skill.strip().casefold() for skill in user_skills or [] if skill.strip()}
+    return round(100 * len(required & offered) / len(required)) if required else 0
+
 
 def get_jobs(role, source, user_skills):
     jobs_raw = None
-    if source == "RemoteOK (live)" and SCRAPING_AVAILABLE:
+    if source == "RemoteOK (live)":
         jobs_raw = scrape_remoteok(role)
     if not jobs_raw:
-        role_lower = role.lower()
+        source = "Simulated"
+        role_lower = role.strip().casefold()
         relevant = [j for j in SIMULATED_JOBS if any(w in j["title"].lower() for w in role_lower.split())]
         jobs_raw = relevant if relevant else SIMULATED_JOBS[:]
-        random.shuffle(jobs_raw)
         jobs_raw = jobs_raw[:8]
     result = []
     for j in jobs_raw:
         job = dict(j)
+        job["source"] = source
         job["match"] = match_skills(user_skills, job.get("skills", []))
         result.append(job)
     result.sort(key=lambda x: x["match"], reverse=True)
