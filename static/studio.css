@@ -120,9 +120,6 @@
 .stApp button[kind="secondary"] p, .stApp button[kind="primary"] p { color: inherit; }
 .stApp :is(input, textarea)::placeholder { color: var(--muted); opacity: .82; }
 .stApp [data-baseweb="tab-highlight"] { background: var(--action); }
-.incl { padding: 1rem 1.2rem; background: var(--soft); border-radius: .65rem; }
-.incl h4 { padding: 0; }
-.incl ul { margin: .5rem 0 0; padding-left: 1.15rem; }
 .match { width: fit-content; border: 1px solid var(--rule); border-radius: .4rem; padding: .35rem .6rem; font-weight: 650; }
 .match.ok { background: var(--soft); color: var(--action); }
 .match span { margin-left: .4em; font-weight: 400; }

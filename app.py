@@ -1,5 +1,9 @@
-import streamlit as st
+from datetime import date
 from pathlib import Path
+
+import streamlit as st
+from reportlab.platypus import LayoutError
+from streamlit_pdf_viewer import pdf_viewer
 from pdf_generator import (
     TEMPLATES, THEMES,
     generate_resume_pdf,
@@ -49,9 +53,41 @@ def pdf_options(prefix):
     return {"template": layout, "theme": theme}
 
 
-def _included(title, items):
-    lis = "".join("<li>%s</li>" % item for item in items)
-    return '<div class="incl"><h4>%s</h4><ul>%s</ul></div>' % (title, lis)
+def render_pdf_output(document, generate, data, owner, missing, controls, preview):
+    requested = controls.button(f"Generate {document} PDF", type="primary", width="stretch")
+    preview.subheader("Live PDF preview")
+    if missing:
+        st.session_state.pop("pdf_draft", None)
+        if requested:
+            preview.error(missing)
+        else:
+            preview.info(missing)
+        return
+
+    # Keep the current file in this session so unrelated reruns preserve the viewer.
+    signature = (document, date.today(), data)
+    draft = st.session_state.get("pdf_draft")
+    if draft is None or draft[0] != signature:
+        st.session_state.pop("pdf_draft", None)
+        try:
+            pdf = generate(data)
+        except (LayoutError, ValueError):
+            preview.error("This draft could not be laid out. Edit the text or try another layout.")
+            return
+        if not pdf:
+            preview.error("Could not generate this PDF. Edit the draft and try again.")
+            return
+        draft = (signature, pdf)
+        st.session_state.pdf_draft = draft
+
+    pdf = draft[1]
+    with preview:
+        pdf_viewer(pdf, height=620, zoom_level="auto", render_text=True)
+    if requested:
+        controls.download_button(
+            "Download PDF", data=pdf, mime="application/pdf", on_click="ignore",
+            file_name=f"{owner.strip()}_{document}.pdf".replace(" ", "_"), width="stretch",
+        )
 
 
 # ---- Session State ----
@@ -154,7 +190,7 @@ def get_user_data():
         "phone": st.session_state.get("f_phone", ""),
         "location": st.session_state.get("f_loc", ""),
         "linkedin": st.session_state.get("f_linkedin", ""),
-        "skills": st.session_state.skills,
+        "skills": list(st.session_state.skills),
         "company": st.session_state.get("f_company", ""),
         "role": st.session_state.get("f_exp_role", ""),
         "duration": st.session_state.get("f_duration", ""),
@@ -414,33 +450,16 @@ elif page == "Resume":
 
     render_common_info()
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
+    controls, preview = st.columns(2)
+    with controls:
         appearance = pdf_options("resume")
         summary = st.text_area("Resume summary override (optional)", key="resume_summary", help="Leave blank to use the professional summary from Your Information.", height=100)
-    with col2:
-        st.markdown(_included("Preview Sections", ["Personal Info", "Summary", "Skills", "Experience", "Education", "Projects"]), unsafe_allow_html=True)
 
-    if st.button("Generate Resume PDF", type="primary", width="stretch"):
-        name = st.session_state.get("f_name", "").strip()
-        if not name:
-            st.error("Please fill in your Full Name in the 'Your Information' section above.")
-        else:
-            data = get_user_data()
-            data["summary"] = summary.strip() or data["summary"]
-            data.update(appearance)
-            pdf = generate_resume_pdf(data)
-            if pdf:
-                st.download_button(
-                    label="Download PDF",
-                    on_click="ignore",
-                    data=pdf,
-                    file_name=f"{data['name'].replace(' ', '_')}_Resume.pdf",
-                    mime="application/pdf",
-                    width="stretch"
-                )
-            else:
-                st.error("Failed to generate PDF. Check logs.")
+    data = get_user_data()
+    data.update(appearance)
+    data["summary"] = summary.strip() or data["summary"]
+    missing = "" if data["name"].strip() else "Enter your full name in Your Information to preview your resume."
+    render_pdf_output("Resume", generate_resume_pdf, data, data["name"], missing, controls, preview)
 
 # ---- CV ----
 elif page == "CV":
@@ -448,33 +467,15 @@ elif page == "CV":
 
     render_common_info()
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
+    controls, preview = st.columns(2)
+    with controls:
         appearance = pdf_options("cv")
         publications = st.text_area("Publications (one per line)", key="cv_publications", placeholder="• Smith, J. (2023). 'AI in Healthcare.' Journal of AI, 12(3), 45-67.", height=80)
-    with col2:
-        st.markdown(_included("CV Sections", ["Personal Info", "Summary", "Skills", "Experience", "Education", "Publications", "Projects"]), unsafe_allow_html=True)
 
-    if st.button("Generate CV PDF", type="primary", width="stretch"):
-        name = st.session_state.get("f_name", "").strip()
-        if not name:
-            st.error("Please fill in your Full Name above.")
-        else:
-            data = get_user_data()
-            data["publications"] = st.session_state.get("cv_publications", "")
-            data.update(appearance)
-            pdf = generate_cv_pdf(data)
-            if pdf:
-                st.download_button(
-                    label="Download PDF",
-                    on_click="ignore",
-                    data=pdf,
-                    file_name=f"{data['name'].replace(' ', '_')}_CV.pdf",
-                    mime="application/pdf",
-                    width="stretch"
-                )
-            else:
-                st.error("Failed to generate PDF.")
+    data = get_user_data()
+    data.update(appearance, publications=publications)
+    missing = "" if data["name"].strip() else "Enter your full name in Your Information to preview your CV."
+    render_pdf_output("CV", generate_cv_pdf, data, data["name"], missing, controls, preview)
 
 # ---- COVER LETTER ----
 elif page == "CoverLetter":
@@ -482,8 +483,8 @@ elif page == "CoverLetter":
 
     render_common_info()
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
+    controls, preview = st.columns(2)
+    with controls:
         col_a, col_b = st.columns(2)
         with col_a:
             cover_company = st.text_input("Company Name *", key="cover_company", placeholder="Google")
@@ -492,34 +493,16 @@ elif page == "CoverLetter":
             cover_recruiter = st.text_input("Recruiter Name", key="cover_recruiter", placeholder="Sarah Johnson")
         cover_custom = st.text_area("Letter body (optional)", key="cover_custom", placeholder="Write your letter here, or leave blank to use the template.", height=100)
         appearance = pdf_options("cover")
-    with col2:
-        st.markdown(_included("Letter Structure", ["Sender Info", "Date", "Recipient", "Salutation", "Body", "Closing", "Signature"]), unsafe_allow_html=True)
 
-    if st.button("Generate Cover Letter PDF", type="primary", width="stretch"):
-        name = st.session_state.get("f_name", "").strip()
-        if not name:
-            st.error("Please fill in your Full Name above.")
-        elif not (cover_company.strip() and cover_position.strip()):
-            st.error("Enter the company name and position before generating the letter.")
-        else:
-            data = get_user_data()
-            data["cover_company"] = st.session_state.get("cover_company", "")
-            data["cover_position"] = st.session_state.get("cover_position", "")
-            data["cover_recruiter"] = st.session_state.get("cover_recruiter", "")
-            data["cover_custom"] = st.session_state.get("cover_custom", "")
-            data.update(appearance)
-            pdf = generate_cover_letter_pdf(data)
-            if pdf:
-                st.download_button(
-                    label="Download PDF",
-                    on_click="ignore",
-                    data=pdf,
-                    file_name=f"{data['name'].replace(' ', '_')}_Cover_Letter.pdf",
-                    mime="application/pdf",
-                    width="stretch"
-                )
-            else:
-                st.error("Failed to generate PDF.")
+    data = get_user_data()
+    data.update(appearance, cover_company=cover_company, cover_position=cover_position,
+                cover_recruiter=cover_recruiter, cover_custom=cover_custom)
+    missing = ""
+    if not data["name"].strip():
+        missing = "Enter your full name in Your Information to preview your cover letter."
+    elif not (cover_company.strip() and cover_position.strip()):
+        missing = "Enter the company name and position to preview your cover letter."
+    render_pdf_output("Cover Letter", generate_cover_letter_pdf, data, data["name"], missing, controls, preview)
 
 # ---- PROPOSAL ----
 elif page == "Proposal":
@@ -527,8 +510,8 @@ elif page == "Proposal":
 
     render_common_info()
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
+    controls, preview = st.columns(2)
+    with controls:
         col_a, col_b = st.columns(2)
         with col_a:
             proposal_title = st.text_input("Proposal Title *", key="prop_title", placeholder="AI-Powered Customer Support")
@@ -539,36 +522,19 @@ elif page == "Proposal":
         proposal_summary = st.text_area("Executive Summary *", key="prop_summary", placeholder="This proposal outlines...", height=100)
         proposal_approach = st.text_area("Approach/Methodology *", key="prop_approach", placeholder="1. Requirement Analysis\n2. Design\n3. Development\n4. Testing", height=80)
         appearance = pdf_options("prop")
-    with col2:
-        st.markdown(_included("Proposal Sections", ["Title", "Client Info", "Executive Summary", "Approach", "About Us", "Contact"]), unsafe_allow_html=True)
 
-    if st.button("Generate Proposal PDF", type="primary", width="stretch"):
-        name = st.session_state.get("f_name", "").strip()
-        if not name:
-            st.error("Please fill in your Full Name above.")
-        elif not all(value.strip() for value in (proposal_title, proposal_client, proposal_summary, proposal_approach)):
-            st.error("Enter the title, client, executive summary, and approach before generating the proposal.")
-        else:
-            data = get_user_data()
-            data["proposal_title"] = st.session_state.get("prop_title", "")
-            data["proposal_client"] = st.session_state.get("prop_client", "")
-            data["proposal_budget"] = st.session_state.get("prop_budget", "")
-            data["proposal_timeline"] = st.session_state.get("prop_timeline", "")
-            data["proposal_summary"] = st.session_state.get("prop_summary", "")
-            data["proposal_approach"] = st.session_state.get("prop_approach", "")
-            data.update(appearance)
-            pdf = generate_proposal_pdf(data)
-            if pdf:
-                st.download_button(
-                    label="Download PDF",
-                    on_click="ignore",
-                    data=pdf,
-                    file_name=f"{data['name'].replace(' ', '_')}_Proposal.pdf",
-                    mime="application/pdf",
-                    width="stretch"
-                )
-            else:
-                st.error("Failed to generate PDF.")
+    data = get_user_data()
+    data.update(
+        appearance, proposal_title=proposal_title, proposal_client=proposal_client,
+        proposal_budget=proposal_budget, proposal_timeline=proposal_timeline,
+        proposal_summary=proposal_summary, proposal_approach=proposal_approach,
+    )
+    missing = ""
+    if not data["name"].strip():
+        missing = "Enter your full name in Your Information to preview your proposal."
+    elif not all(value.strip() for value in (proposal_title, proposal_client, proposal_summary, proposal_approach)):
+        missing = "Enter the title, client, executive summary, and approach to preview your proposal."
+    render_pdf_output("Proposal", generate_proposal_pdf, data, data["name"], missing, controls, preview)
 
 # ---- EXPERIENCE LETTER ----
 elif page == "Experience":
@@ -576,8 +542,8 @@ elif page == "Experience":
 
     render_common_info()
 
-    col1, col2 = st.columns([2, 1])
-    with col1:
+    controls, preview = st.columns(2)
+    with controls:
         col_a, col_b = st.columns(2)
         with col_a:
             exp_company = st.text_input("Company Name *", key="exp_company", placeholder="TechCorp Inc.")
@@ -589,35 +555,15 @@ elif page == "Experience":
             exp_issuer_title = st.text_input("Issuer Title *", key="exp_issuer_title", placeholder="HR Manager")
         exp_remarks = st.text_area("Performance Remarks *", key="exp_remarks", placeholder="John was an exceptional employee...", height=80)
         appearance = pdf_options("exp")
-    with col2:
-        st.markdown(_included("Letter Sections", ["Company Header", "Date", "Subject", "Employee Details", "Performance Remarks", "Issuer Info"]), unsafe_allow_html=True)
 
-    if st.button("Generate Experience Letter PDF", type="primary", width="stretch"):
-        data = {
-            "exp_company": st.session_state.get("exp_company", ""),
-            "exp_employee": st.session_state.get("exp_employee", ""),
-            "exp_position": st.session_state.get("exp_position", ""),
-            "exp_period": st.session_state.get("exp_period", ""),
-            "exp_remarks": st.session_state.get("exp_remarks", ""),
-            "exp_issuer": st.session_state.get("exp_issuer", ""),
-            "exp_issuer_title": st.session_state.get("exp_issuer_title", ""),
-        }
-        if not all(value.strip() for value in data.values()):
-            st.error("Complete all starred experience letter fields before generating the PDF.")
-        else:
-            data.update(appearance)
-            pdf = generate_experience_letter_pdf(data)
-            if pdf:
-                st.download_button(
-                    label="Download PDF",
-                    on_click="ignore",
-                    data=pdf,
-                    file_name=f"{data['exp_employee'].replace(' ', '_')}_Experience_Letter.pdf",
-                    mime="application/pdf",
-                    width="stretch"
-                )
-            else:
-                st.error("Failed to generate PDF.")
+    data = {
+        "exp_company": exp_company, "exp_employee": exp_employee,
+        "exp_position": exp_position, "exp_period": exp_period, "exp_remarks": exp_remarks,
+        "exp_issuer": exp_issuer, "exp_issuer_title": exp_issuer_title,
+    }
+    missing = "" if all(value.strip() for value in data.values()) else "Complete the starred fields to preview your experience letter."
+    data.update(appearance)
+    render_pdf_output("Experience Letter", generate_experience_letter_pdf, data, exp_employee, missing, controls, preview)
 
 # ---- JOB SCRAPER ----
 elif page == "JobScraper":
