@@ -11,6 +11,7 @@ from ai_utils import call_mistral
 from chat_utils import chat_with_ai
 from job_scraper import get_jobs, match_skills
 from pdf_generator import (
+    TEMPLATES,
     generate_cover_letter_pdf, generate_cv_pdf, generate_experience_letter_pdf,
     generate_proposal_pdf, generate_resume_pdf,
 )
@@ -26,16 +27,27 @@ class ExportTests(unittest.TestCase):
             (generate_proposal_pdf, {"proposal_client": text}),
             (generate_experience_letter_pdf, {"exp_employee": text}),
         ]
-        for generate, data in cases:
-            with self.subTest(document=generate.__name__):
-                reader = PdfReader(io.BytesIO(generate(data)))
-                self.assertIn(text, reader.pages[0].extract_text())
+        for template in TEMPLATES:
+            for generate, data in cases:
+                with self.subTest(template=template, document=generate.__name__):
+                    reader = PdfReader(io.BytesIO(generate({**data, "template": template})))
+                    self.assertIn(text, reader.pages[0].extract_text())
 
     def test_long_cv_publication_flows_across_pages(self):
         publication = "A long research title " * 800 + "final reference"
-        reader = PdfReader(io.BytesIO(generate_cv_pdf({"publications": publication})))
-        self.assertGreater(len(reader.pages), 1)
-        self.assertIn("final reference", reader.pages[-1].extract_text())
+        for template in TEMPLATES:
+            with self.subTest(template=template):
+                pdf = generate_cv_pdf({"template": template, "publications": publication})
+                reader = PdfReader(io.BytesIO(pdf))
+                self.assertGreater(len(reader.pages), 1)
+                self.assertIn("final reference", reader.pages[-1].extract_text())
+
+    def test_unknown_template_uses_classic_layout(self):
+        def export_text(template):
+            pdf = generate_resume_pdf({"name": "Sample", "template": template})
+            return PdfReader(io.BytesIO(pdf)).pages[0].extract_text()
+        self.assertEqual(export_text("Retired template"), export_text("Classic"))
+        self.assertNotEqual(export_text("Modern"), export_text("Classic"))
 
 
 class JobTests(unittest.TestCase):
@@ -103,8 +115,12 @@ class AppTests(unittest.TestCase):
         self.navigate("Home")
         self.navigate("Resume")
         self.assertEqual(self.app.text_input(key="f_name").value, "Sample Applicant")
+        self.app.radio(key="resume_template").set_value("Modern")
+        self.app.selectbox(key="resume_theme").set_value("Creative Purple")
         with patch("pdf_generator.generate_resume_pdf", wraps=generate_resume_pdf) as generate:
             self.click("Generate Resume PDF")
+            self.assertEqual(generate.call_args.args[0]["template"], "Modern")
+            self.assertEqual(generate.call_args.args[0]["theme"], "Creative Purple")
             self.assertEqual(generate.call_args.args[0]["summary"], "My saved summary.")
         self.assertEqual(len(self.app.get("download_button")), 1)
 
