@@ -124,6 +124,62 @@ class AppTests(unittest.TestCase):
             self.assertEqual(generate.call_args.args[0]["summary"], "My saved summary.")
         self.assertEqual(len(self.app.get("download_button")), 1)
 
+    @patch("streamlit_pdf_viewer.pdf_viewer")
+    def test_each_form_previews_its_current_document_before_export(self, viewer):
+        cases = [
+            ("Resume", {"f_name": "Avery Rivers"}, "Avery Rivers"),
+            ("CV", {"cv_publications": "Field Guide to Moss"}, "Field Guide to Moss"),
+            ("Cover Letter", {"cover_company": "Example Press", "cover_position": "Editor"}, "Example Press"),
+            ("Proposal", {"prop_title": "Wetland Survey", "prop_client": "Example Park",
+                          "prop_summary": "Map the ponds.", "prop_approach": "Visit the park."}, "Map the ponds."),
+            ("Experience", {"exp_company": "Example Park", "exp_employee": "Avery Rivers",
+                            "exp_position": "Guide", "exp_period": "May to August",
+                            "exp_remarks": "Led trail walks.", "exp_issuer": "Morgan",
+                            "exp_issuer_title": "Manager"}, "Led trail walks."),
+        ]
+        for page, fields, expected in cases:
+            with self.subTest(page=page):
+                self.navigate(page)
+                widgets = {w.key: w for w in [*self.app.text_input, *self.app.text_area]}
+                for key, value in fields.items():
+                    widgets[key].input(value)
+                viewer.reset_mock()
+                self.app.run()
+                self.assertFalse(self.app.exception)
+                viewer.assert_called_once()
+                pages = PdfReader(io.BytesIO(viewer.call_args.args[0])).pages
+                self.assertIn(expected, " ".join(p.extract_text() for p in pages))
+
+    @patch("streamlit_pdf_viewer.pdf_viewer")
+    def test_preview_tracks_edits_and_clears_when_draft_is_invalid(self, viewer):
+        self.navigate("CV")
+        viewer.assert_not_called()
+        self.app.text_input(key="f_name").input("Avery Rivers").run()
+        original = viewer.call_args.args[0]
+        self.app.text_area(key="cv_publications").input(
+            "Field observations from the lake. " * 600 + "Final observation."
+        ).run()
+        updated = viewer.call_args.args[0]
+        pages = PdfReader(io.BytesIO(updated)).pages
+        self.assertNotEqual(original, updated)
+        self.assertGreater(len(pages), 1)
+        self.assertIn("Final observation.", " ".join(pages[-1].extract_text().split()))
+
+        with patch("pdf_generator.generate_cv_pdf", wraps=generate_cv_pdf) as generate:
+            self.click("Generate CV PDF")
+            generate.assert_not_called()
+            self.assertEqual(viewer.call_args.args[0], updated)
+            self.assertTrue(self.app.get("download_button"))
+            self.app.radio(key="cv_template").set_value("Editorial").run()
+            self.app.selectbox(key="cv_theme").set_value("Creative Purple").run()
+            self.assertEqual(generate.call_count, 2)
+            self.assertNotEqual(viewer.call_args.args[0], updated)
+
+        viewer.reset_mock()
+        self.app.text_input(key="f_name").input(" ").run()
+        viewer.assert_not_called()
+        self.assertFalse(self.app.get("download_button"))
+
     def test_ai_outputs_can_be_applied_on_a_later_rerun(self):
         self.navigate("AI Assistant")
         with patch("ai_utils.ai_generate_summary", return_value="I improve error reporting.") as generate:
