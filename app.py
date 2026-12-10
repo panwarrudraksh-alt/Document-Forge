@@ -1,6 +1,7 @@
 import streamlit as st
 from pathlib import Path
 from pdf_generator import (
+    TEMPLATES, THEMES,
     generate_resume_pdf,
     generate_cv_pdf,
     generate_cover_letter_pdf,
@@ -37,6 +38,15 @@ def page_heading(title, description):
             '<div class="header-rule" aria-hidden="true"></div></div>',
             unsafe_allow_html=True,
         )
+
+
+def pdf_options(prefix):
+    layout = st.radio("Layout template", TEMPLATES, horizontal=True, key=f"{prefix}_template")
+    with st.expander("Compare layouts"):
+        preview = Path(__file__).parent / "static" / "layouts" / f"{prefix}.png"
+        st.image(str(preview), caption="Classic, Editorial, and Modern in Classic Green.", width="stretch")
+    theme = st.selectbox("PDF theme", list(THEMES), key=f"{prefix}_theme")
+    return {"template": layout, "theme": theme}
 
 
 def _included(title, items):
@@ -406,7 +416,7 @@ elif page == "Resume":
 
     col1, col2 = st.columns([2, 1])
     with col1:
-        theme = st.selectbox("PDF theme", ["Classic Green", "Corporate Blue", "Creative Purple"], key="resume_theme")
+        appearance = pdf_options("resume")
         summary = st.text_area("Resume summary override (optional)", key="resume_summary", help="Leave blank to use the professional summary from Your Information.", height=100)
     with col2:
         st.markdown(_included("Preview Sections", ["Personal Info", "Summary", "Skills", "Experience", "Education", "Projects"]), unsafe_allow_html=True)
@@ -418,7 +428,7 @@ elif page == "Resume":
         else:
             data = get_user_data()
             data["summary"] = summary.strip() or data["summary"]
-            data["theme"] = st.session_state.get("resume_theme", "Classic Green")
+            data.update(appearance)
             pdf = generate_resume_pdf(data)
             if pdf:
                 st.download_button(
@@ -440,7 +450,7 @@ elif page == "CV":
 
     col1, col2 = st.columns([2, 1])
     with col1:
-        cv_theme = st.selectbox("PDF theme", ["Classic Green", "Corporate Blue", "Creative Purple"], key="cv_theme")
+        appearance = pdf_options("cv")
         publications = st.text_area("Publications (one per line)", key="cv_publications", placeholder="• Smith, J. (2023). 'AI in Healthcare.' Journal of AI, 12(3), 45-67.", height=80)
     with col2:
         st.markdown(_included("CV Sections", ["Personal Info", "Summary", "Skills", "Experience", "Education", "Publications", "Projects"]), unsafe_allow_html=True)
@@ -452,7 +462,7 @@ elif page == "CV":
         else:
             data = get_user_data()
             data["publications"] = st.session_state.get("cv_publications", "")
-            data["theme"] = st.session_state.get("cv_theme", "Classic Green")
+            data.update(appearance)
             pdf = generate_cv_pdf(data)
             if pdf:
                 st.download_button(
@@ -481,7 +491,7 @@ elif page == "CoverLetter":
         with col_b:
             cover_recruiter = st.text_input("Recruiter Name", key="cover_recruiter", placeholder="Sarah Johnson")
         cover_custom = st.text_area("Letter body (optional)", key="cover_custom", placeholder="Write your letter here, or leave blank to use the template.", height=100)
-        cover_theme = st.selectbox("PDF theme", ["Classic Green", "Corporate Blue", "Creative Purple"], key="cover_theme")
+        appearance = pdf_options("cover")
     with col2:
         st.markdown(_included("Letter Structure", ["Sender Info", "Date", "Recipient", "Salutation", "Body", "Closing", "Signature"]), unsafe_allow_html=True)
 
@@ -497,7 +507,7 @@ elif page == "CoverLetter":
             data["cover_position"] = st.session_state.get("cover_position", "")
             data["cover_recruiter"] = st.session_state.get("cover_recruiter", "")
             data["cover_custom"] = st.session_state.get("cover_custom", "")
-            data["theme"] = st.session_state.get("cover_theme", "Classic Green")
+            data.update(appearance)
             pdf = generate_cover_letter_pdf(data)
             if pdf:
                 st.download_button(
@@ -528,7 +538,7 @@ elif page == "Proposal":
             proposal_timeline = st.text_input("Timeline", key="prop_timeline", placeholder="3 months")
         proposal_summary = st.text_area("Executive Summary *", key="prop_summary", placeholder="This proposal outlines...", height=100)
         proposal_approach = st.text_area("Approach/Methodology *", key="prop_approach", placeholder="1. Requirement Analysis\n2. Design\n3. Development\n4. Testing", height=80)
-        proposal_theme = st.selectbox("PDF theme", ["Classic Green", "Corporate Blue", "Creative Purple"], key="prop_theme")
+        appearance = pdf_options("prop")
     with col2:
         st.markdown(_included("Proposal Sections", ["Title", "Client Info", "Executive Summary", "Approach", "About Us", "Contact"]), unsafe_allow_html=True)
 
@@ -546,7 +556,7 @@ elif page == "Proposal":
             data["proposal_timeline"] = st.session_state.get("prop_timeline", "")
             data["proposal_summary"] = st.session_state.get("prop_summary", "")
             data["proposal_approach"] = st.session_state.get("prop_approach", "")
-            data["theme"] = st.session_state.get("prop_theme", "Classic Green")
+            data.update(appearance)
             pdf = generate_proposal_pdf(data)
             if pdf:
                 st.download_button(
@@ -578,7 +588,7 @@ elif page == "Experience":
             exp_issuer = st.text_input("Issuer Name *", key="exp_issuer", placeholder="Jane Smith")
             exp_issuer_title = st.text_input("Issuer Title *", key="exp_issuer_title", placeholder="HR Manager")
         exp_remarks = st.text_area("Performance Remarks *", key="exp_remarks", placeholder="John was an exceptional employee...", height=80)
-        exp_theme = st.selectbox("PDF theme", ["Classic Green", "Corporate Blue", "Creative Purple"], key="exp_theme")
+        appearance = pdf_options("exp")
     with col2:
         st.markdown(_included("Letter Sections", ["Company Header", "Date", "Subject", "Employee Details", "Performance Remarks", "Issuer Info"]), unsafe_allow_html=True)
 
@@ -591,11 +601,11 @@ elif page == "Experience":
             "exp_remarks": st.session_state.get("exp_remarks", ""),
             "exp_issuer": st.session_state.get("exp_issuer", ""),
             "exp_issuer_title": st.session_state.get("exp_issuer_title", ""),
-            "theme": st.session_state.get("exp_theme", "Classic Green"),
         }
-        if not all(value.strip() for key, value in data.items() if key != "theme"):
+        if not all(value.strip() for value in data.values()):
             st.error("Complete all starred experience letter fields before generating the PDF.")
         else:
+            data.update(appearance)
             pdf = generate_experience_letter_pdf(data)
             if pdf:
                 st.download_button(
