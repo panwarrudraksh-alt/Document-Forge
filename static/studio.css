@@ -55,6 +55,27 @@
 .stApp [data-testid="stMetricLabel"] p { color: var(--muted); }
 .stApp [data-testid="stMetricValue"] { color: var(--type); font-family: var(--display); }
 
+/* The preview sits inside a document folder in both studio themes. */
+.st-key-kit_folder {
+    position: relative;
+    margin-top: .65rem;
+    padding: clamp(.85rem, 2vw, 1.35rem);
+    border: 1px solid var(--rule);
+    border-top: 3px solid var(--action);
+    border-radius: 0 .65rem .65rem .65rem;
+    background: var(--soft);
+}
+.st-key-kit_folder::before {
+    content: "";
+    position: absolute;
+    bottom: 100%;
+    left: -1px;
+    width: 4.5rem;
+    height: .5rem;
+    border-radius: .35rem .4rem 0 0;
+    background: var(--action);
+}
+
 /* Home cover and illustrated resume */
 .studio-intro h1, .studio-intro h1 em { color: #fffdf2; }
 .studio-intro h1 { font: 500 clamp(3.2rem, 6.1vw, 5.25rem)/.91 var(--display); padding: 0; margin: 0; letter-spacing: -.07em; }
