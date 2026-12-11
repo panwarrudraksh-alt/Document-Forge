@@ -12,6 +12,7 @@ from pdf_generator import (
     generate_proposal_pdf,
     generate_experience_letter_pdf
 )
+from application_kit import SAMPLE_APPLICATION, build_application_kit
 from job_scraper import get_jobs
 from ai_utils import ai_improve_text, ai_autofill_skills, ai_generate_summary, ai_generate_cover_letter
 from chat_utils import chat_with_ai
@@ -44,10 +45,10 @@ def page_heading(title, description):
         )
 
 
-def pdf_options(prefix):
+def pdf_options(prefix, example=None):
     layout = st.radio("Layout template", TEMPLATES, horizontal=True, key=f"{prefix}_template")
     with st.expander("Compare layouts"):
-        preview = Path(__file__).parent / "static" / "layouts" / f"{prefix}.png"
+        preview = Path(__file__).parent / "static" / "layouts" / f"{example or prefix}.png"
         st.image(str(preview), caption="Classic, Editorial, and Modern in Classic Green.", width="stretch")
     theme = st.selectbox("PDF theme", list(THEMES), key=f"{prefix}_theme")
     return {"template": layout, "theme": theme}
@@ -98,7 +99,7 @@ if "jobs" not in st.session_state:
 # Streamlit removes widget state when its widget is hidden by navigation.
 # Keep document drafts available to the other generators for this session.
 for key in list(st.session_state):
-    if key.startswith(("f_", "cover_", "resume_", "cv_", "prop_", "exp_")):
+    if key.startswith(("f_", "cover_", "resume_", "cv_", "prop_", "exp_", "kit_")):
         st.session_state[key] = st.session_state[key]
 if "chat_messages" not in st.session_state:
     st.session_state.chat_messages = []
@@ -137,10 +138,11 @@ with st.sidebar:
 <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>DocForge</strong></div>
 """, unsafe_allow_html=True)
 
-    page_choices = ["Home", "Builder", "Resume", "CV", "Cover Letter", "Proposal", "Experience", "Job Scraper", "AI Assistant"]
+    page_choices = ["Home", "Builder", "Application Kit", "Resume", "CV", "Cover Letter", "Proposal", "Experience", "Job Scraper", "AI Assistant"]
     page_map = {
         "Home": "Home",
         "Builder": "Builder",
+        "Application Kit": "ApplicationKit",
         "Resume": "Resume",
         "CV": "CV",
         "Cover Letter": "CoverLetter",
@@ -287,6 +289,82 @@ def render_common_info():
         if st.button("Save Information", type="primary", width="stretch"):
             st.success("Information saved!")
 
+
+def resume_summary_field():
+    return st.text_area("Resume summary override (optional)", key="resume_summary", help="Leave blank to use the professional summary from Your Information.", height=100)
+
+
+def cover_letter_fields():
+    col_a, col_b = st.columns(2)
+    with col_a:
+        cover_company = st.text_input("Company Name *", key="cover_company", placeholder="Google")
+        cover_position = st.text_input("Position *", key="cover_position", placeholder="Software Engineer")
+    with col_b:
+        cover_recruiter = st.text_input("Recruiter Name", key="cover_recruiter", placeholder="Sarah Johnson")
+    cover_custom = st.text_area("Letter body (optional)", key="cover_custom", placeholder="Write your letter here, or leave blank to use the template.", height=100)
+    return {
+        "cover_company": cover_company, "cover_position": cover_position,
+        "cover_recruiter": cover_recruiter, "cover_custom": cover_custom,
+    }
+
+
+def render_application_kit():
+    page_heading("Application Kit", "Prepare a matching resume and cover letter for one role. Download both PDFs together.")
+    sample = st.toggle("Try a sample application", key="kit_sample")
+    if not sample:
+        render_common_info()
+
+    controls, preview = st.columns(2)
+    with controls:
+        if sample:
+            data = dict(SAMPLE_APPLICATION)
+            st.subheader(data["name"])
+            st.caption(f"Fictional application for {data['cover_position']} at {data['cover_company']}")
+        else:
+            data = get_user_data()
+            data.update(cover_letter_fields())
+            with st.expander("Tailor your resume summary"):
+                summary = resume_summary_field()
+            data["summary"] = summary.strip() or data["summary"]
+        data.update(pdf_options("kit", example="resume"))
+
+    with preview.container(key="kit_folder"):
+        st.subheader("Inside your kit")
+        required = {
+            "name": "Full Name in Your Information",
+            "cover_company": "Company Name",
+            "cover_position": "Position",
+        }
+        missing = [label for key, label in required.items() if not data[key].strip()]
+        if missing:
+            st.session_state.pop("application_kit_draft", None)
+            st.info("Fill in these fields to preview and download your kit.")
+            st.markdown("\n".join(f"- {label}" for label in missing))
+            return
+
+        signature = (date.today(), data)
+        draft = st.session_state.get("application_kit_draft")
+        if draft is None or draft[0] != signature:
+            st.session_state.pop("application_kit_draft", None)
+            try:
+                kit = build_application_kit(data)
+            except (LayoutError, ValueError):
+                st.error("Could not lay out this kit. Edit the text or choose another layout.")
+                return
+            draft = (signature, kit)
+            st.session_state.application_kit_draft = draft
+
+        kit = draft[1]
+        document = st.radio("Preview document", ["Resume", "Cover letter"], horizontal=True, key="kit_preview")
+        pdf_viewer(kit.resume if document == "Resume" else kit.cover_letter, height=620, zoom_level="auto", render_text=True)
+    controls.download_button(
+        "Download sample kit (ZIP)" if sample else "Download application kit (ZIP)",
+        data=kit.archive, file_name=("Sample_" if sample else "") + kit.filename,
+        mime="application/zip", on_click="ignore", type="primary", width="stretch",
+        icon=":material/download:",
+    )
+
+
 # ---- PAGES ----
 
 if page == "Home":
@@ -319,6 +397,7 @@ if page == "Home":
         ("Cover letter", "Introduce yourself to a team", "CoverLetter", "mail"),
         ("Proposal", "Scope, approach, and budget", "Proposal", "assignment"),
         ("Experience letter", "Confirm employment details", "Experience", "work"),
+        ("Application kit", "Resume and cover letter in one ZIP", "ApplicationKit", "folder_open"),
     ]
     for offset in range(0, len(documents), 3):
         for column, (title, description, target, icon) in zip(st.columns(3), documents[offset:offset + 3]):
@@ -444,6 +523,9 @@ elif page == "Builder":
     if st.button("Save Information", type="primary", width="stretch"):
         st.success("All information saved!")
 
+elif page == "ApplicationKit":
+    render_application_kit()
+
 # ---- RESUME ----
 elif page == "Resume":
     page_heading("Resume Generator", "Create an ATS-optimized professional resume.")
@@ -453,7 +535,7 @@ elif page == "Resume":
     controls, preview = st.columns(2)
     with controls:
         appearance = pdf_options("resume")
-        summary = st.text_area("Resume summary override (optional)", key="resume_summary", help="Leave blank to use the professional summary from Your Information.", height=100)
+        summary = resume_summary_field()
 
     data = get_user_data()
     data.update(appearance)
@@ -485,22 +567,15 @@ elif page == "CoverLetter":
 
     controls, preview = st.columns(2)
     with controls:
-        col_a, col_b = st.columns(2)
-        with col_a:
-            cover_company = st.text_input("Company Name *", key="cover_company", placeholder="Google")
-            cover_position = st.text_input("Position *", key="cover_position", placeholder="Software Engineer")
-        with col_b:
-            cover_recruiter = st.text_input("Recruiter Name", key="cover_recruiter", placeholder="Sarah Johnson")
-        cover_custom = st.text_area("Letter body (optional)", key="cover_custom", placeholder="Write your letter here, or leave blank to use the template.", height=100)
+        letter = cover_letter_fields()
         appearance = pdf_options("cover")
 
     data = get_user_data()
-    data.update(appearance, cover_company=cover_company, cover_position=cover_position,
-                cover_recruiter=cover_recruiter, cover_custom=cover_custom)
+    data.update(letter, **appearance)
     missing = ""
     if not data["name"].strip():
         missing = "Enter your full name in Your Information to preview your cover letter."
-    elif not (cover_company.strip() and cover_position.strip()):
+    elif not (letter["cover_company"].strip() and letter["cover_position"].strip()):
         missing = "Enter the company name and position to preview your cover letter."
     render_pdf_output("Cover Letter", generate_cover_letter_pdf, data, data["name"], missing, controls, preview)
 
