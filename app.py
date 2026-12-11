@@ -13,6 +13,10 @@ from pdf_generator import (
     generate_experience_letter_pdf
 )
 from application_kit import SAMPLE_APPLICATION, build_application_kit
+from draft_files import (
+    GROUPS, MAX_DRAFT_BYTES, decode_draft, draft_fields, draft_filename, encode_draft, replace_draft,
+    review_fields,
+)
 from job_scraper import get_jobs
 from ai_utils import ai_improve_text, ai_autofill_skills, ai_generate_summary, ai_generate_cover_letter
 from chat_utils import chat_with_ai
@@ -138,10 +142,11 @@ with st.sidebar:
 <div class="brand"><span class="brand-mark" aria-hidden="true"></span><strong>DocForge</strong></div>
 """, unsafe_allow_html=True)
 
-    page_choices = ["Home", "Builder", "Application Kit", "Resume", "CV", "Cover Letter", "Proposal", "Experience", "Job Scraper", "AI Assistant"]
+    page_choices = ["Home", "Builder", "Draft files", "Application Kit", "Resume", "CV", "Cover Letter", "Proposal", "Experience", "Job Scraper", "AI Assistant"]
     page_map = {
         "Home": "Home",
         "Builder": "Builder",
+        "Draft files": "DraftFiles",
         "Application Kit": "ApplicationKit",
         "Resume": "Resume",
         "CV": "CV",
@@ -287,7 +292,7 @@ def render_common_info():
             st.info("No skills added yet.")
 
         if st.button("Save Information", type="primary", width="stretch"):
-            st.success("Information saved!")
+            st.success("Saved for this session. You can download a copy from Draft files.")
 
 
 def resume_summary_field():
@@ -365,6 +370,74 @@ def render_application_kit():
     )
 
 
+def show_draft_summary(fields):
+    if fields.get("f_name"):
+        st.text(fields["f_name"])
+    sections = [section for section, keys in GROUPS.items() if any(key in fields for key in keys)]
+    st.caption("Includes " + ", ".join(sections))
+    if fields.get("cover_position") or fields.get("cover_company"):
+        st.text(" at ".join(filter(None, [fields.get("cover_position"), fields.get("cover_company")])))
+    if fields.get("prop_title"):
+        st.text(fields["prop_title"])
+
+
+def restore_uploaded_draft(fields):
+    replace_draft(st.session_state, fields)
+    st.session_state.draft_upload_revision = st.session_state.get("draft_upload_revision", 0) + 1
+    st.session_state.draft_restored = True
+
+
+def render_draft_files():
+    page_heading("Draft files", "Save your work to your device and pick it up on a later visit.")
+    if st.session_state.pop("draft_restored", False):
+        st.success("Draft restored. Open Builder or a document to continue editing.")
+
+    current = draft_fields(st.session_state)
+    save, restore = st.columns(2)
+    with save.container(border=True):
+        st.subheader("Save this session")
+        if current:
+            show_draft_summary(current)
+            st.write("The file includes your personal details, document text, and selected layouts and colors.")
+            try:
+                raw = encode_draft(current)
+            except ValueError as error:
+                st.error(str(error))
+            else:
+                st.download_button(
+                    "Download draft", data=raw, file_name=draft_filename(current), mime="application/json",
+                    icon=":material/download:", type="primary", on_click="ignore", width="stretch",
+                )
+        else:
+            st.write("Your draft is empty. Add your details in Builder or open a saved file.")
+            if st.button("Go to Builder", key="draft_open_builder", icon=":material/edit_document:"):
+                go_to_page("Builder")
+
+    with restore.container(border=True):
+        st.subheader("Restore from a file")
+        revision = st.session_state.get("draft_upload_revision", 0)
+        uploaded = st.file_uploader("Choose a DocForge draft (.json)", type=["json"], key=f"draft_upload_{revision}")
+        if uploaded is None:
+            return
+        if uploaded.size > MAX_DRAFT_BYTES:
+            st.error("Choose a draft file smaller than 5 MB.")
+            return
+        try:
+            incoming = decode_draft(uploaded.getvalue())
+        except ValueError as error:
+            st.error(str(error))
+            return
+        st.markdown("**Ready to restore**")
+        show_draft_summary(incoming)
+        with st.expander("Review all saved fields"):
+            st.dataframe(list(review_fields(incoming)), hide_index=True, width="stretch")
+        if current:
+            st.warning("Restoring replaces the profile, document text, and design choices in this session. Download your current draft to keep a copy.")
+        st.button(
+            "Restore this draft", type="primary", width="stretch", on_click=restore_uploaded_draft, args=(incoming,),
+        )
+
+
 # ---- PAGES ----
 
 if page == "Home":
@@ -377,8 +450,11 @@ if page == "Home":
 <p>Build a profile once. Turn it into a resume, CV, letter, or proposal whenever you need one.</p>
 </div>
 """, unsafe_allow_html=True)
-            if st.button("Open builder", key="home_get_started", type="primary", icon=":material/edit_document:"):
+            builder_action, draft_action = st.columns(2)
+            if builder_action.button("Open builder", key="home_get_started", type="primary", icon=":material/edit_document:"):
                 go_to_page("Builder")
+            if draft_action.button("Open a draft", key="home_draft", icon=":material/folder_open:"):
+                go_to_page("DraftFiles")
         with preview:
             st.markdown("""
 <div class="paper-scene" role="img" aria-label="Illustrated resume preview">
@@ -520,8 +596,14 @@ elif page == "Builder":
                 except Exception as e:
                     st.error(f"Error: {str(e)}")
 
-    if st.button("Save Information", type="primary", width="stretch"):
-        st.success("All information saved!")
+    save, files = st.columns(2)
+    if save.button("Save Information", type="primary", width="stretch"):
+        st.success("Saved for this session. Download a draft to keep it for later.")
+    if files.button("Open draft files", width="stretch", icon=":material/folder_open:"):
+        go_to_page("DraftFiles")
+
+elif page == "DraftFiles":
+    render_draft_files()
 
 elif page == "ApplicationKit":
     render_application_kit()
