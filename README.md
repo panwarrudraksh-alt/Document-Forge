@@ -2,6 +2,8 @@
 
 Document Forge is a Streamlit app for building resumes, CVs, cover letters, project proposals, and experience letters. Enter your profile in **Builder**, then choose a document from the sidebar. Drafts stay available as you navigate within the same session.
 
+Use **Draft files** to download the current profile, skills, document text, and design choices as a JSON file. On a later visit, choose the file, review its contents, and select **Restore this draft**. Restoring replaces the document fields in the current session. The file contains personal information in plain text.
+
 ## Run locally
 
 Use a Python virtual environment and run these commands from the repository root.
