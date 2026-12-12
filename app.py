@@ -12,6 +12,7 @@ from pdf_generator import (
     generate_proposal_pdf,
     generate_experience_letter_pdf
 )
+from accounts import configuration, connect_account, google_subject, render_account_page
 from application_kit import SAMPLE_APPLICATION, build_application_kit
 from draft_files import (
     GROUPS, MAX_DRAFT_BYTES, decode_draft, draft_fields, draft_filename, encode_draft, replace_draft,
@@ -136,6 +137,13 @@ def safe_ai_response(response):
         return None
     return response
 
+# Google accounts are optional. Keep guest editing available during setup and outages.
+settings = configuration()
+subject = google_subject(st.user) if settings else None
+owner = settings.get("admin_sub") if settings else None
+store = connect_account(settings, subject) if settings else None
+account_label = "My account" if subject else "Sign in"
+
 # ---- Sidebar Navigation ----
 with st.sidebar:
     st.markdown("""
@@ -156,6 +164,13 @@ with st.sidebar:
         "Job Scraper": "JobScraper",
         "AI Assistant": "AIAssistant"
     }
+
+    if settings:
+        page_choices.insert(1, account_label)
+        page_map[account_label] = "Account"
+        if subject and subject == owner:
+            page_choices.append("Site analytics")
+            page_map["Site analytics"] = "Analytics"
 
     def _on_nav_change():
         st.session_state.page = page_map[st.session_state.nav_radio]
@@ -407,6 +422,9 @@ def render_draft_files():
     if st.session_state.pop("draft_restored", False):
         st.success("Draft restored. Open Builder or a document to continue editing.")
 
+    if settings:
+        if st.button("Manage account drafts" if subject else "Sign in to save drafts across devices"):
+            go_to_page("Account")
     current = draft_fields(st.session_state)
     save, restore = st.columns(2)
     with save.container(border=True):
@@ -460,6 +478,10 @@ if page == "Home":
                 go_to_page("Builder")
             if draft_action.button("Open a draft", key="home_draft", icon=":material/folder_open:"):
                 go_to_page("DraftFiles")
+            if settings:
+                if st.button(account_label, icon=":material/account_circle:", key="home_account"):
+                    go_to_page("Account")
+                st.caption("We count sessions without logging IP addresses in Document Forge. Saving to an account is optional.")
         with preview:
             st.markdown("""
 <div class="paper-scene" role="img" aria-label="Illustrated resume preview">
@@ -503,6 +525,9 @@ if page == "Home":
         st.image(str(Path(__file__).with_name("api_qr.jpeg")), width=200)
 
 # ---- BUILDER ----
+elif page in ("Account", "Analytics") and settings:
+    render_account_page(page, store, subject, owner, render_draft_download)
+
 elif page == "Builder":
     page_heading("Document Builder", "Fill your information once. All documents will use this data.")
 
