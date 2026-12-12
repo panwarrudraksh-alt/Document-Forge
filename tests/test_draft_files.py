@@ -1,5 +1,8 @@
 import json
 import unittest
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
 
 from draft_files import (
     FIELDS, FORMAT, MAX_DRAFT_BYTES, decode_draft, draft_fields, draft_filename, encode_draft,
@@ -52,3 +55,27 @@ class DraftFileTests(unittest.TestCase):
         self.assertEqual(state["ui_theme"], "dark")
         self.assertIn("chat_messages", state)
         self.assertTrue(draft_filename(content).startswith("DocForge_New_Name_"))
+
+
+class DraftDownloadTests(unittest.TestCase):
+    def test_download_is_visible_on_both_pages_and_tracks_committed_edits(self):
+        app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / "app.py"), default_timeout=20).run()
+
+        def check_download(disabled):
+            self.assertFalse(app.exception)
+            buttons = app.get("download_button")
+            self.assertEqual(len(buttons), 1)
+            self.assertEqual(buttons[0].label, "Download draft")
+            self.assertEqual(buttons[0].proto.disabled, disabled)
+
+        app.radio(key="nav_radio").set_value("Draft files").run()
+        check_download(True)
+        app.button(key="draft_open_builder").click().run()
+        check_download(True)
+        app.text_input(key="f_name").input("Sam Lee").run()
+        check_download(False)
+        app.radio(key="nav_radio").set_value("Draft files").run()
+        check_download(False)
+        app.radio(key="nav_radio").set_value("Builder").run()
+        app.text_input(key="f_name").input("").run()
+        check_download(True)
