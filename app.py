@@ -387,6 +387,21 @@ def restore_uploaded_draft(fields):
     st.session_state.draft_restored = True
 
 
+def render_draft_download(fields, empty_hint):
+    raw = b""
+    if fields:
+        try:
+            raw = encode_draft(fields)
+        except ValueError as error:
+            st.error(str(error))
+    st.download_button(
+        "Download draft", data=raw, file_name=draft_filename(fields), mime="application/json",
+        icon=":material/download:", type="primary", on_click="ignore", width="stretch", disabled=not raw,
+    )
+    if not fields:
+        st.caption(empty_hint)
+
+
 def render_draft_files():
     page_heading("Draft files", "Save your work to your device and pick it up on a later visit.")
     if st.session_state.pop("draft_restored", False):
@@ -396,22 +411,12 @@ def render_draft_files():
     save, restore = st.columns(2)
     with save.container(border=True):
         st.subheader("Save this session")
+        render_draft_download(current, "Add a detail in Builder or restore a saved draft to enable the download.")
         if current:
             show_draft_summary(current)
             st.write("The file includes your personal details, document text, and selected layouts and colors.")
-            try:
-                raw = encode_draft(current)
-            except ValueError as error:
-                st.error(str(error))
-            else:
-                st.download_button(
-                    "Download draft", data=raw, file_name=draft_filename(current), mime="application/json",
-                    icon=":material/download:", type="primary", on_click="ignore", width="stretch",
-                )
-        else:
-            st.write("Your draft is empty. Add your details in Builder or open a saved file.")
-            if st.button("Go to Builder", key="draft_open_builder", icon=":material/edit_document:"):
-                go_to_page("Builder")
+        elif st.button("Go to Builder", key="draft_open_builder", icon=":material/edit_document:"):
+            go_to_page("Builder")
 
     with restore.container(border=True):
         st.subheader("Restore from a file")
@@ -501,6 +506,7 @@ if page == "Home":
 elif page == "Builder":
     page_heading("Document Builder", "Fill your information once. All documents will use this data.")
 
+    draft_download = st.container()
     tabs = st.tabs(["Personal", "Experience", "Education", "Skills", "Extra"])
 
     with tabs[0]:
@@ -595,6 +601,12 @@ elif page == "Builder":
                         st.rerun()
                 except Exception as e:
                     st.error(f"Error: {str(e)}")
+
+    with draft_download:
+        render_draft_download(
+            draft_fields(st.session_state),
+            "Enter a detail below, then press Tab or tap outside the field to enable the download.",
+        )
 
     save, files = st.columns(2)
     if save.button("Save Information", type="primary", width="stretch"):
