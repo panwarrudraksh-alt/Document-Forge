@@ -1,4 +1,5 @@
-streamlit>=1.49
+streamlit[auth]>=1.66
+psycopg[binary]>=3.2,<4
 streamlit-pdf-viewer>=0.0.30
 reportlab>=4
 requests
